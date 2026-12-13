@@ -1,181 +1,627 @@
 import streamlit as st
 import pandas as pd
-import numpy as np
 import plotly.express as px
+import os
+import re
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+import numpy as np
+
+# ---------------------------------
+# PAGE CONFIGURATION
+# ---------------------------------
 
 st.set_page_config(
-    page_title="Retail Pulse",
+    page_title="RetailPulse",
     page_icon="📊",
     layout="wide"
 )
 
-st.title("📊 Retail Pulse")
-st.subheader("Business Intelligence and Sales Forecasting")
-st.write("Analyze retail sales and predict future revenue.")
+st.title("📊 RetailPulse")
+st.subheader("Sales Forecasting & Business Intelligence")
 
-# Generate sample sales data
-@st.cache_data
-def create_data():
-    np.random.seed(42)
+st.write("Analyze your retail sales data easily.")
 
-    dates = pd.date_range(
-        start="2024-01-01",
-        periods=24,
-        freq="MS"
+# ---------------------------------
+# LOAD SAMPLE DATA
+# ---------------------------------
+
+sample_data = {
+    "Product": [
+        "Laptop", "Phone", "Tablet",
+        "Laptop", "Phone", "Tablet"
+    ],
+    "Sales": [
+        50000, 30000, 20000,
+        45000, 35000, 25000
+    ],
+    "Quantity": [5, 6, 4, 4, 7, 5]
+}
+
+# ---------------------------------
+# DATA UPLOAD
+# ---------------------------------
+
+st.subheader("📂 Upload Your Sales Dataset")
+
+uploaded_file = st.file_uploader(
+    "Choose a CSV file",
+    type=["csv"]
+)
+
+if uploaded_file is not None:
+    try:
+        df = pd.read_csv(uploaded_file, encoding="utf-8-sig")
+        st.success("Uploaded dataset successfully!")
+
+    except Exception as e:
+        st.error(f"Unable to read CSV: {e}")
+        st.stop()
+else:
+    file_path = "data/sales.csv"
+
+    if os.path.exists(file_path):
+        df = pd.read_csv(file_path, encoding="utf-8-sig")
+        st.success("Loaded your saved sales.csv dataset!")
+
+    else:
+        df = pd.DataFrame(sample_data)
+        st.info("Using sample sales data.")
+
+# ---------------------------------
+# COLUMN DETECTION
+# ---------------------------------
+
+def normalize(name):
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+aliases = {
+    "product": [
+        "product", "productname", "item",
+        "itemname", "goods", "productid"
+    ],
+    "sales": [
+        "sales", "revenue", "total",
+        "amount", "salesamount", "totalprice",
+        "totalrevenue", "amountspent"
+    ],
+    "quantity": [
+        "quantity", "qty", "unitssold",
+        "units", "count"
+    ],
+    "order": [
+        "orderid", "ordernumber", "transactionid",
+        "invoiceid"
+    ],
+    "date": [
+        "date", "orderdate", "salesdate",
+        "transactiondate", "invoicedate"
+    ]
+}
+
+def find_column(columns, possible_names):
+    for column in columns:
+        if normalize(column) in possible_names:
+            return column
+    return None
+
+product_col = find_column(
+    df.columns, aliases["product"]
+)
+
+sales_col = find_column(
+    df.columns, aliases["sales"]
+)
+
+quantity_col = find_column(
+    df.columns, aliases["quantity"]
+)
+
+order_col = find_column(
+    df.columns, aliases["order"]
+)
+
+date_col = find_column(
+    df.columns, aliases["date"]
+)
+
+# ---------------------------------
+# COLUMN MAPPING
+# ---------------------------------
+
+st.subheader("🔧 Dataset Column Mapping")
+
+columns = list(df.columns)
+
+if len(columns) == 0:
+    st.error("Your CSV file has no columns.")
+    st.stop()
+
+def choose_column(label, detected):
+    options = ["Not available"] + columns
+
+    default_index = (
+        options.index(detected)
+        if detected in columns else 0
     )
 
-    categories = ["Clothing", "Electronics", "Groceries"]
-    regions = ["South", "North", "East", "West"]
+    selected = st.selectbox(
+        label,
+        options,
+        index=default_index
+    )
 
-    data = []
+    if selected == "Not available":
+        return None
 
-    for date in dates:
-        for category in categories:
-            for region in regions:
-                sales = np.random.randint(5000, 20000)
+    return selected
 
-                data.append({
-                    "Date": date,
-                    "Category": category,
-                    "Region": region,
-                    "Sales": sales
-                })
-
-    return pd.DataFrame(data)
-
-df = create_data()
-
-# Sidebar filters
-st.sidebar.header("Dashboard Filters")
-
-category = st.sidebar.selectbox(
-    "Select Category",
-    ["All"] + list(df["Category"].unique())
+product_col = choose_column(
+    "Select Product Name Column",
+    product_col
 )
 
-region = st.sidebar.selectbox(
-    "Select Region",
-    ["All"] + list(df["Region"].unique())
+sales_col = choose_column(
+    "Select Sales / Revenue Column",
+    sales_col
 )
 
-filtered = df.copy()
+quantity_col = choose_column(
+    "Select Quantity Column (optional)",
+    quantity_col
+)
 
-if category != "All":
-    filtered = filtered[filtered["Category"] == category]
+order_col = choose_column(
+    "Select Order ID Column (optional)",
+    order_col
+)
 
-if region != "All":
-    filtered = filtered[filtered["Region"] == region]
+date_col = choose_column(
+    "Select Date Column (optional)",
+    date_col
+)
 
-# KPI metrics
-total_sales = filtered["Sales"].sum()
-average_sales = filtered["Sales"].mean()
-total_records = len(filtered)
+if product_col is None or sales_col is None:
+    st.error(
+        "Please select a Product column and a Sales column."
+    )
+    st.stop()
 
-c1, c2, c3 = st.columns(3)
+# ---------------------------------
+# STANDARDIZE DATA
+# ---------------------------------
 
-c1.metric("Total Revenue", f"₹{total_sales:,.0f}")
-c2.metric("Average Sales", f"₹{average_sales:,.0f}")
-c3.metric("Total Records", total_records)
+df = df.copy()
 
-st.divider()
+df["Product"] = df[product_col].astype(str)
 
-# Monthly revenue
-st.subheader("📈 Monthly Revenue Trend")
+df["Sales"] = pd.to_numeric(
+    df[sales_col].astype(str).str.replace(
+        r"[₹,\s]", "", regex=True
+    ),
+    errors="coerce"
+)
 
-monthly = (
-    filtered.groupby("Date")["Sales"]
+if quantity_col:
+    df["Quantity"] = pd.to_numeric(
+        df[quantity_col],
+        errors="coerce"
+    )
+else:
+    df["Quantity"] = 1
+
+if order_col:
+    df["OrderID"] = df[order_col]
+
+if date_col:
+    df["Date"] = pd.to_datetime(
+        df[date_col],
+        errors="coerce"
+    )
+
+# Remove invalid records
+df = df.dropna(
+    subset=["Product", "Sales"]
+)
+
+df = df[
+    (df["Product"].str.strip() != "")
+    & (df["Product"].str.lower() != "nan")
+]
+
+df = df[
+    (df["Sales"] >= 0)
+    & (df["Quantity"].notna())
+    & (df["Quantity"] >= 0)
+]
+
+if df.empty:
+    st.error("No valid sales records found.")
+    st.stop()
+
+# ---------------------------------
+# BUSINESS METRICS
+# ---------------------------------
+
+total_revenue = df["Sales"].sum()
+
+if order_col:
+    total_orders = df["OrderID"].nunique()
+    order_note = "Counted using unique Order IDs."
+else:
+    total_orders = len(df)
+    order_note = "Estimated using the number of valid records."
+
+total_units = df["Quantity"].sum()
+
+# ---------------------------------
+# DISPLAY METRICS
+# ---------------------------------
+
+st.subheader("📈 Business Overview")
+
+st.metric(
+    "Total Revenue",
+    f"₹{total_revenue:,.2f}"
+)
+
+st.metric(
+    "Total Orders",
+    f"{total_orders:,}"
+)
+
+st.metric(
+    "Total Units Sold",
+    f"{total_units:,.0f}"
+)
+
+st.caption(order_note)
+
+# ---------------------------------
+# PRODUCT-WISE SALES CHART
+# ---------------------------------
+
+st.subheader("📊 Product-Wise Sales Analysis")
+
+product_sales = (
+    df.groupby("Product")["Sales"]
     .sum()
     .reset_index()
+    .sort_values("Sales", ascending=False)
 )
 
-fig1 = px.line(
-    monthly,
-    x="Date",
+fig = px.bar(
+    product_sales,
+    x="Product",
     y="Sales",
-    markers=True,
-    title="Monthly Sales Performance"
+    color="Product",
+    text_auto=".2s",
+    title="Sales by Product",
+    labels={
+        "Product": "Product Name",
+        "Sales": "Revenue (₹)"
+    }
 )
 
-st.plotly_chart(fig1, use_container_width=True)
-
-# Category analysis
-st.subheader("📦 Revenue by Category")
-
-category_sales = (
-    filtered.groupby("Category")["Sales"]
-    .sum()
-    .reset_index()
-)
-
-fig2 = px.bar(
-    category_sales,
-    x="Category",
-    y="Sales",
-    color="Category"
-)
-
-st.plotly_chart(fig2, use_container_width=True)
-
-# Region analysis
-st.subheader("🌍 Revenue by Region")
-
-region_sales = (
-    filtered.groupby("Region")["Sales"]
-    .sum()
-    .reset_index()
-)
-
-fig3 = px.pie(
-    region_sales,
-    names="Region",
-    values="Sales",
-    hole=0.4
-)
-
-st.plotly_chart(fig3, use_container_width=True)
-
-# Sales Forecasting
-st.subheader("🔮 Future Sales Forecast")
-
-if len(monthly) >= 2:
-    x = np.arange(len(monthly))
-    y = monthly["Sales"].values
-
-    model = np.polyfit(x, y, 1)
-
-    future_x = np.arange(len(monthly), len(monthly) + 3)
-    predictions = np.polyval(model, future_x)
-    predictions = np.maximum(predictions, 0)
-
-    future_dates = pd.date_range(
-        start=monthly["Date"].iloc[-1] + pd.DateOffset(months=1),
-        periods=3,
-        freq="MS"
-    )
-
-    forecast = pd.DataFrame({
-        "Date": future_dates,
-        "Predicted Sales": predictions
-    })
-
-    fig4 = px.line(
-        forecast,
-        x="Date",
-        y="Predicted Sales",
-        markers=True,
-        title="Next 3 Months Sales Forecast"
-    )
-
-    st.plotly_chart(fig4, use_container_width=True)
-
-    st.dataframe(forecast, use_container_width=True)
-
-# Recent records
-st.subheader("📋 Recent Sales Records")
-
-st.dataframe(
-    filtered.sort_values("Date", ascending=False).head(10),
+st.plotly_chart(
+    fig,
     use_container_width=True
 )
 
-st.success("Retail Pulse Dashboard Loaded Successfully!")
+# ==============================
+# EXPLORATORY DATA ANALYSIS
+# ==============================
+
+st.header("📊 Exploratory Data Analysis")
+
+# Convert Date column into datetime format
+if "Date" in df.columns:
+
+    df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+
+    # Remove rows with invalid dates
+    date_df = df.dropna(subset=["Date"]).copy()
+
+    if not date_df.empty:
+
+        # Monthly Sales Analysis
+        st.subheader("Monthly Sales Trend")
+
+        date_df["Month"] = date_df["Date"].dt.to_period("M").astype(str)
+
+        monthly_sales = date_df.groupby("Month")["Sales"].sum().reset_index()
+
+        fig = px.line(
+            monthly_sales,
+            x="Month",
+            y="Sales",
+            markers=True,
+            title="Monthly Sales Trend"
+        )
+
+        st.plotly_chart(fig, use_container_width=True)
+
+    else:
+        st.info("No valid dates found in the dataset.")
+
+else:
+    st.info("Add a Date column to analyse monthly sales.")
+
+# Best-selling Product
+st.subheader("🏆 Best-Selling Product")
+
+best_product = df.groupby("Product")["Sales"].sum().idxmax()
+
+best_sales = df.groupby("Product")["Sales"].sum().max()
+
+st.success(f"Best-selling product: {best_product}")
+
+st.write(f"Total sales: ₹{best_sales:,.2f}")
+
+# Sales Summary
+st.subheader("Sales Summary")
+
+st.write(f"Average Sales: ₹{df['Sales'].mean():,.2f}")
+st.write(f"Highest Sale: ₹{df['Sales'].max():,.2f}")
+st.write(f"Lowest Sale: ₹{df['Sales'].min():,.2f}")
+
+
+# ==========================================
+# MACHINE LEARNING - SALES FORECASTING
+# ==========================================
+
+st.header("🤖 Sales Forecasting")
+
+
+# Create date-based features
+def create_features(dates, start_date):
+
+    dates = pd.Series(
+        pd.to_datetime(dates)
+    ).reset_index(drop=True)
+
+    day_number = (dates - start_date).dt.days
+
+    features = pd.DataFrame({
+        "Day_Number": day_number,
+        "Day_of_Week": dates.dt.dayofweek,
+        "Month": dates.dt.month
+    })
+
+    features["Month_Sin"] = np.sin(
+        2 * np.pi * features["Month"] / 12
+    )
+
+    features["Month_Cos"] = np.cos(
+        2 * np.pi * features["Month"] / 12
+    )
+
+    return features
+
+
+# Check whether Date column exists
+if "Date" in df.columns:
+
+    forecast_df = df.copy()
+
+    forecast_df["Date"] = pd.to_datetime(
+        forecast_df["Date"],
+        errors="coerce"
+    )
+
+    forecast_df["Sales"] = pd.to_numeric(
+        forecast_df["Sales"],
+        errors="coerce"
+    )
+
+    forecast_df = forecast_df.dropna(
+        subset=["Date", "Sales"]
+    )
+
+    # Calculate daily sales
+    daily_sales = (
+        forecast_df.groupby("Date")["Sales"]
+        .sum()
+        .reset_index()
+        .sort_values("Date")
+    )
+
+    if len(daily_sales) >= 30:
+
+        start_date = daily_sales["Date"].min()
+
+        X = create_features(
+            daily_sales["Date"],
+            start_date
+        )
+
+        y = daily_sales["Sales"]
+
+        # Chronological train-test split
+        split_index = int(len(daily_sales) * 0.8)
+
+        X_train = X.iloc[:split_index]
+        X_test = X.iloc[split_index:]
+
+        y_train = y.iloc[:split_index]
+        y_test = y.iloc[split_index:]
+
+        # Train evaluation model
+        evaluation_model = LinearRegression()
+
+        evaluation_model.fit(
+            X_train,
+            y_train
+        )
+
+        # Predict test data
+        test_predictions = evaluation_model.predict(
+            X_test
+        )
+
+        test_predictions = np.maximum(
+            test_predictions,
+            0
+        )
+
+        # Calculate model performance
+        mae = mean_absolute_error(
+            y_test,
+            test_predictions
+        )
+
+        rmse = np.sqrt(
+            mean_squared_error(
+                y_test,
+                test_predictions
+            )
+        )
+
+        # Display evaluation results
+        st.subheader("📊 Model Evaluation")
+
+        st.metric(
+            "Mean Absolute Error (MAE)",
+            f"₹{mae:,.2f}"
+        )
+
+        st.metric(
+            "Root Mean Squared Error (RMSE)",
+            f"₹{rmse:,.2f}"
+        )
+
+        # Actual vs Predicted comparison
+        st.subheader(
+            "Actual Sales vs Predicted Sales"
+        )
+
+        comparison_df = pd.DataFrame({
+            "Date": daily_sales["Date"].iloc[
+                split_index:
+            ].reset_index(drop=True),
+
+            "Actual Sales": y_test.reset_index(
+                drop=True
+            ),
+
+            "Predicted Sales": test_predictions
+        })
+
+        fig_comparison = px.line(
+            comparison_df,
+            x="Date",
+            y=["Actual Sales", "Predicted Sales"],
+            markers=True,
+            title="Actual vs Predicted Sales"
+        )
+
+        st.plotly_chart(
+            fig_comparison,
+            use_container_width=True
+        )
+
+        st.dataframe(
+            comparison_df,
+            use_container_width=True
+        )
+
+        # Train final model using all available data
+        final_model = LinearRegression()
+
+        final_model.fit(X, y)
+
+        # Generate next 30 days
+        future_dates = pd.date_range(
+            start=daily_sales["Date"].max()
+            + pd.Timedelta(days=1),
+            periods=30,
+            freq="D"
+        )
+
+        future_X = create_features(
+            future_dates,
+            start_date
+        )
+
+        future_predictions = final_model.predict(
+            future_X
+        )
+
+        future_predictions = np.maximum(
+            future_predictions,
+            0
+        )
+
+        # Future forecast table
+        future_df = pd.DataFrame({
+            "Date": future_dates,
+            "Predicted Sales": future_predictions
+        })
+
+        st.subheader(
+            "🔮 Next 30 Days Sales Forecast"
+        )
+
+        st.write(
+            "Estimated sales for next 30 days: "
+            f"₹{future_predictions.sum():,.2f}"
+        )
+
+        st.dataframe(
+            future_df,
+            use_container_width=True
+        )
+
+        # Historical and future forecast chart
+        st.subheader(
+            "Historical Sales vs Future Forecast"
+        )
+
+        fig_forecast = px.line(
+            daily_sales.tail(90),
+            x="Date",
+            y="Sales",
+            title="Sales Forecast"
+        )
+
+        fig_forecast.add_scatter(
+            x=future_df["Date"],
+            y=future_df["Predicted Sales"],
+            mode="lines",
+            name="Predicted Sales",
+            line=dict(dash="dash")
+        )
+
+        st.plotly_chart(
+            fig_forecast,
+            use_container_width=True
+        )
+
+    else:
+
+        st.warning(
+            "At least 30 daily records are required "
+            "for sales forecasting."
+        )
+
+else:
+
+    st.warning(
+        "Your dataset must contain a Date column "
+        "for sales forecasting."
+    )
+
+
+
+# ---------------------------------
+# SALES RECORD TABLE
+# ---------------------------------
+
+st.subheader("📋 Sales Records")
+
+st.dataframe(
+    df,
+    use_container_width=True
+)
+
+st.success("RetailPulse analysis completed!")
