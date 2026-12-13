@@ -1,2 +1,1 @@
-# Retail-Pulse-Sales-Forecasting
-A data science project for retail sales analysis and forecasting 
+https://retail-pulse-sales-forecasting-f7i4zemvzz27tuz5lovv4n.streamlit.app/
